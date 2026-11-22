@@ -1,3 +1,4 @@
+#include "cliente.h"
 #include "database.h"
 #include "job.h"
 #include "result.h"
@@ -56,8 +57,8 @@ unordered_map<int, JobID> mapaFdJob;
 bool finEntradaTerminal = false;
 bool procesandoComandoTerminal = false;
 const int TIMEOUT_CANCELACION_MS = 5000;
-const int MAX_JOBS = 5;
-const int MAX_COLA = 5;
+extern const int MAX_JOBS = 5;
+extern const int MAX_COLA = 5;
 
 void mostrarMensajeRed(const string& mensaje);
 void procesarTerminacionPidfd(int pidfd, std::shared_ptr<Logger> logger, EventLoop& loop);
@@ -71,7 +72,7 @@ int abrirPidfd(pid_t pid) {
 int enviarSenalPidfd(int pidfd, int senal) {
     return static_cast<int>(syscall(SYS_pidfd_send_signal, pidfd, senal, nullptr, 0));
 }
-bool programarCancelacion(JobID id, auto logger, EventLoop& loop) {
+bool programarCancelacion(JobID id, std::shared_ptr<Logger> logger, EventLoop& loop) {
 
     auto plazo = Reloj::now() + std::chrono::milliseconds(TIMEOUT_CANCELACION_MS);
 
@@ -166,7 +167,7 @@ int crearServidor(int puerto, auto logger) {
     return servidor;
 }
 
-bool cancelarEnCola(JobID id, sqlite3* dbConn, auto logger) {
+bool cancelarEnCola(JobID id, sqlite3* dbConn, std::shared_ptr<Logger> logger) {
     queue<Job> auxiliar;
     bool encontrado = false;
 
@@ -211,7 +212,7 @@ bool cancelarEnCola(JobID id, sqlite3* dbConn, auto logger) {
     return true;
 }
 
-void correr(Job nuevoJob, auto logger, EventLoop& loop) {
+void correr(Job nuevoJob, std::shared_ptr<Logger> logger, EventLoop& loop) {
     pid_t child = fork();
 
     if (child == -1) {
@@ -367,7 +368,11 @@ void procesarTerminacionPidfd(int pidfd, std::shared_ptr<Logger> logger, EventLo
     auto handleIt = handlesEventos.find(pidfd);
 
     if (handleIt != handlesEventos.end()) {
-        loop.remove_fd_event(handleIt->second);
+        auto resultado = loop.remove_fd_event(handleIt->second);
+
+        if (!resultado) {
+            logger->error("Error eliminando evento del EventLoop");
+        }
         handlesEventos.erase(handleIt);
     }
 
@@ -409,320 +414,6 @@ void procesarTerminacionPidfd(int pidfd, std::shared_ptr<Logger> logger, EventLo
     }
 }
 
-JobID registrarJobRed(sqlite3* dbConn, const string& comando, s8 estado) {
-
-    sqlite3_stmt* stmt = nullptr;
-
-    const char* sql = "INSERT INTO jobs (command, status) VALUES (?, ?)";
-
-    if (sqlite3_prepare_v2(dbConn, sql, -1, &stmt, nullptr) != SQLITE_OK) {
-
-        return -1;
-    }
-
-    sqlite3_bind_text(stmt, 1, comando.c_str(), -1, SQLITE_TRANSIENT);
-
-    sqlite3_bind_int(stmt, 2, estado);
-
-    JobID id = -1;
-
-    if (sqlite3_step(stmt) == SQLITE_DONE) {
-        id = static_cast<JobID>(sqlite3_last_insert_rowid(dbConn));
-    }
-
-    sqlite3_finalize(stmt);
-
-    return id;
-}
-
-string procesarComandoRed(const string& comando, sqlite3* dbConn, auto logger, EventLoop& loop) {
-
-    // ==========================================
-    // AYUDA
-    // ==========================================
-    if (comando == "ayuda" || comando == "help") {
-
-        return "Comandos disponibles:\n"
-               "  ayuda          - Mostrar ayuda\n"
-               "  status         - Mostrar estados de JUAN\n"
-               "  correr <cmd>   - Ejecutar comando Linux\n"
-               "  cancelar <id>  - Cancelar un job\n"
-               "  corriendo      - Mostrar jobs activos\n"
-               "  cola           - Mostrar jobs en cola\n"
-               "  jobs           - Mostrar todos los jobs\n"
-               "  salir          - Cerrar esta conexion";
-    }
-
-    // ==========================================
-    // STATUS
-    // ==========================================
-    if (comando == "status") {
-
-        string respuesta;
-        respuesta += "JUAN funcionando...\n";
-
-        respuesta += "Clientes conectados: " + to_string(clientes.size()) + "\n";
-
-        respuesta +=
-            "Jobs activos: " + to_string(RuningJobs.size()) + "/" + to_string(MAX_JOBS) + "\n";
-
-        respuesta +=
-            "Jobs en cola: " + to_string(trabajosEnCola.size()) + "/" + to_string(MAX_COLA);
-
-        return respuesta;
-    }
-
-    // ==========================================
-    // CANCELAR
-    // ==========================================
-    if (comando.rfind("cancelar ", 0) == 0) {
-
-        string idTexto = comando.substr(9);
-
-        if (idTexto.empty()) {
-            return "Debes indicar el ID del job.";
-        }
-
-        try {
-
-            size_t posicion = 0;
-            JobID id = stoll(idTexto, &posicion);
-
-            if (posicion != idTexto.size() || id < 0) {
-                return "ID invalido.";
-            }
-
-            // Primero comprobar si el job está en cola.
-            if (cancelarEnCola(id, dbConn, logger)) {
-
-                return "Job " + to_string(id) + " cancelado y eliminado de la cola.";
-            }
-
-            // Si no está en cola, buscarlo entre los activos.
-            auto it = mapaIdPid.find(id);
-
-            if (it == mapaIdPid.end()) {
-
-                return "No existe un job con ID " + to_string(id) + ".";
-            }
-
-            bool yaCancelando = false;
-
-            for (auto& job : RuningJobs) {
-
-                if (job.id == id) {
-
-                    if (job.status == CANCELING) {
-                        yaCancelando = true;
-                    } else {
-                        job.status = CANCELING;
-                    }
-
-                    break;
-                }
-            }
-
-            if (yaCancelando) {
-
-                return "El job " + to_string(id) + " ya tiene una cancelacion pendiente.";
-            }
-
-            if (enviarSenalPidfd(mapaIdPidfd.at(id), SIGTERM) == 0) {
-
-                if (!programarCancelacion(id, logger, loop)) {
-                    return "SIGTERM enviado al job " + to_string(id) +
-                           ", pero no se pudo programar el timeout.";
-                }
-
-                return "Cancelacion solicitada para job " + to_string(id) + ". Timeout: 5000 ms.";
-            }
-
-            logger->error("Error al enviar SIGTERM: {}", strerror(errno));
-
-            return "Error al solicitar la cancelacion del job " + to_string(id) + ".";
-
-        } catch (const exception&) {
-
-            return "ID invalido.";
-        }
-    }
-
-    // ==========================================
-    // CORRIENDO
-    // ==========================================
-    if (comando == "corriendo") {
-
-        if (RuningJobs.empty()) {
-            return "No hay jobs ejecutandose.";
-        }
-
-        string respuesta = "Jobs activos:\n";
-
-        for (const auto& job : RuningJobs) {
-
-            auto it = mapaIdPid.find(job.id);
-
-            pid_t pid = (it != mapaIdPid.end()) ? it->second : -1;
-
-            respuesta += "ID: " + to_string(job.id) + " | PID: " + to_string(pid) +
-                         " | Comando: " + job.command +
-                         " | Estado: " + string(Jobs_tatus_str(job.status)) + "\n";
-        }
-
-        return respuesta;
-    }
-
-    // ==========================================
-    // COLA
-    // ==========================================
-    if (comando == "cola") {
-
-        if (trabajosEnCola.empty()) {
-            return "No hay Jobs en cola.";
-        }
-
-        string respuesta = "Jobs en cola:\n";
-
-        auto auxiliar = trabajosEnCola;
-
-        while (!auxiliar.empty()) {
-
-            const auto& job = auxiliar.front();
-
-            respuesta += "ID: " + to_string(job.id) + " | PID: --" + " | Comando: " + job.command +
-                         " | Estado: " + string(Jobs_tatus_str(job.status)) + "\n";
-
-            auxiliar.pop();
-        }
-
-        return respuesta;
-    }
-
-    // ==========================================
-    // JOBS (ACTIVOS + EN COLA)
-    // ==========================================
-    if (comando == "jobs") {
-
-        string respuesta;
-
-        // Jobs activos.
-        if (RuningJobs.empty()) {
-
-            respuesta += "No hay jobs ejecutandose.\n";
-
-        } else {
-
-            respuesta += "Jobs activos:\n";
-
-            for (const auto& job : RuningJobs) {
-
-                auto it = mapaIdPid.find(job.id);
-
-                pid_t pid = (it != mapaIdPid.end()) ? it->second : -1;
-
-                respuesta += "ID: " + to_string(job.id) + " | PID: " + to_string(pid) +
-                             " | Comando: " + job.command +
-                             " | Estado: " + string(Jobs_tatus_str(job.status)) + "\n";
-            }
-        }
-
-        // Jobs en cola.
-        if (trabajosEnCola.empty()) {
-
-            respuesta += "\nNo hay Jobs en cola.\n";
-
-        } else {
-
-            respuesta += "\nJobs en cola:\n";
-
-            auto auxiliar = trabajosEnCola;
-
-            while (!auxiliar.empty()) {
-
-                const auto& job = auxiliar.front();
-
-                respuesta += "ID: " + to_string(job.id) + " | PID: --" +
-                             " | Comando: " + job.command +
-                             " | Estado: " + string(Jobs_tatus_str(job.status)) + "\n";
-
-                auxiliar.pop();
-            }
-        }
-
-        return respuesta;
-    }
-
-    // ==========================================
-    // CORRER
-    // ==========================================
-    if (comando == "correr " || comando.rfind("correr ", 0) == 0) {
-
-        string cmd = comando.substr(7);
-
-        if (cmd.empty()) {
-            return "Debes escribir un comando despues de 'correr'.";
-        }
-
-        // Hay espacio para ejecutar inmediatamente.
-        if (RuningJobs.size() < MAX_JOBS) {
-
-            JobID id = registrarJobRed(dbConn, cmd, LAUNCHED);
-
-            if (id == -1) {
-                return "No se pudo registrar el job en SQLite.";
-            }
-
-            Job nuevoJob{};
-
-            nuevoJob.id = id;
-            nuevoJob.command = cmd;
-            nuevoJob.status = LAUNCHED;
-
-            correr(nuevoJob, logger, loop);
-
-            return "Job creado.\nID: " + to_string(id);
-        }
-
-        // Si no hay espacio, intentar agregarlo a la cola.
-        if (trabajosEnCola.size() < MAX_COLA) {
-
-            JobID id = registrarJobRed(dbConn, cmd, QUEUED);
-
-            if (id == -1) {
-                return "No se pudo registrar el job en SQLite.";
-            }
-
-            Job nuevoJob{};
-
-            nuevoJob.id = id;
-            nuevoJob.command = cmd;
-            nuevoJob.status = QUEUED;
-
-            trabajosEnCola.push(nuevoJob);
-
-            return "Job creado en cola.\n"
-                   "ID: " +
-                   to_string(id) + "\nPosicion en cola: " + to_string(trabajosEnCola.size()) + "/" +
-                   to_string(MAX_COLA);
-        }
-
-        return "Limite de trabajos alcanzado.\n"
-               "Activos: " +
-               to_string(MAX_JOBS) + " | Cola: " + to_string(MAX_COLA);
-    }
-
-    // ==========================================
-    // SALIR
-    // ==========================================
-    if (comando == "salir" || comando == "exit") {
-        return "Cerrando conexion con JUAN...";
-    }
-
-    // ==========================================
-    // COMANDO INVALIDO
-    // ==========================================
-    return "Comando invalido. Escribe 'ayuda' para ver los comandos.";
-}
 void mostrarMensajeRed(const string& mensaje) {
 
     if (procesandoComandoTerminal) {
@@ -830,7 +521,7 @@ void procesarEventoCliente(int fd, FDEventFlags eventos, sqlite3* dbConn, auto l
                 logger->info("Se recibió comando '{}' desde IP {}", comando, ip);
             }
 
-            string respuesta = procesarComandoRed(comando, dbConn, logger, loop);
+            string respuesta = procesarComando(comando, dbConn, logger, loop);
 
             clienteIt->second.salida += respuesta;
 
@@ -905,7 +596,11 @@ void procesarEventoCliente(int fd, FDEventFlags eventos, sqlite3* dbConn, auto l
         if (!resultado) {
             logger->error("Error actualizando eventos del cliente {}", fd);
 
-            loop.remove_fd_event(handleIt->second);
+            auto resultado = loop.remove_fd_event(handleIt->second);
+
+            if (!resultado) {
+                logger->error("Error eliminando evento del EventLoop");
+            }
             handlesEventos.erase(handleIt);
 
             close(fd);
@@ -969,62 +664,6 @@ int main() {
 
     sqlite3_step(stmt);
     sqlite3_finalize(stmt);
-
-    sqlite3_stmt* insert_job_stmt;
-
-    sqlite3_prepare_v2(dbCOnn,
-                       "INSERT INTO jobs "
-                       "(id,command,status) "
-                       "VALUES (NULL,:cmd,:st) "
-                       "RETURNING id",
-                       -1, &insert_job_stmt, nullptr);
-
-    auto cmd_idx = sqlite3_bind_parameter_index(insert_job_stmt, ":cmd");
-
-    auto st_idx = sqlite3_bind_parameter_index(insert_job_stmt, ":st");
-
-    auto get_id = [&](const string& cmd, s8 status) {
-        int bind_res;
-
-        bind_res = sqlite3_bind_text64(insert_job_stmt, cmd_idx, cmd.c_str(), cmd.length(),
-                                       SQLITE_TRANSIENT, SQLITE_UTF8);
-
-        if (bind_res != SQLITE_OK) {
-
-            logger->error("error binding cmd {}", sqlite3_errmsg(dbCOnn));
-        }
-
-        bind_res = sqlite3_bind_int64(insert_job_stmt, st_idx, status);
-
-        if (bind_res != SQLITE_OK) {
-
-            logger->error("error binding st {}", sqlite3_errmsg(dbCOnn));
-        }
-
-        auto ret = sqlite3_step(insert_job_stmt);
-
-        int64_t id = -1L;
-
-        if (ret == SQLITE_ROW) {
-
-            id = sqlite3_column_int64(insert_job_stmt, 0);
-
-        } else {
-
-            logger->error("error inserting {}", sqlite3_errmsg(dbCOnn));
-        }
-
-        ret = sqlite3_step(insert_job_stmt);
-
-        if (ret == SQLITE_DONE) {
-
-            sqlite3_reset(insert_job_stmt);
-
-            return id;
-        }
-
-        return -1L;
-    };
 
     auto loop_res = EventLoop::create(logger);
 
@@ -1129,304 +768,24 @@ int main() {
             logger->info("Got commandline: \"{}\"", linea);
 
             if (linea == "salir" || linea == "exit") {
+
+                if (!RuningJobs.empty() || !trabajosEnCola.empty()) {
+
+                    mostrarMensajeRed(
+                        "No puedes cerrar JUAN mientras existan trabajos pendientes.\n"
+                        "Jobs activos: " +
+                        to_string(RuningJobs.size()) +
+                        "\nJobs en cola: " + to_string(trabajosEnCola.size()));
+
+                    continue;
+                }
+
                 mostrarMensajeRed("Cerrando JUAN...");
                 ejecutando = false;
                 break;
             }
 
-            else if (linea == "ayuda" || linea == "help") {
-
-                string ayuda = "Comandos disponibles:\n"
-                               "  ayuda          - Mostrar ayuda\n"
-                               "  status         - Mostrar estados\n"
-                               "  correr         - Ejecutar comando Linux\n"
-                               "  cancelar <id>  - Cancelar un proceso en ejecucion\n"
-                               "  corriendo      - Mostrar todos los procesos activos\n"
-                               "  cola           - Mostrar todos los procesos en la cola\n"
-                               "  jobs           - Mostrar todos los procesos\n"
-                               "  salir          - Cerrar JUAN";
-
-                mostrarMensajeRed(ayuda);
-            }
-
-            else if (linea == "status") {
-
-                string respuesta;
-                respuesta += "JUAN funcionando...\n";
-                respuesta += "Clientes conectados: " + to_string(clientes.size()) + "\n";
-                respuesta += "Jobs activos: " + to_string(RuningJobs.size()) + "/" +
-                             to_string(MAX_JOBS) + "\n";
-                respuesta +=
-                    "Jobs en cola: " + to_string(trabajosEnCola.size()) + "/" + to_string(MAX_COLA);
-
-                mostrarMensajeRed(respuesta);
-            } else if (linea.rfind("cancelar ", 0) == 0) {
-
-                string idTexto = linea.substr(9);
-
-                if (idTexto.empty()) {
-
-                    mostrarMensajeRed("Debes indicar el ID del job.");
-
-                } else {
-
-                    try {
-
-                        JobID id = stoll(idTexto);
-
-                        if (cancelarEnCola(id, dbCOnn, logger)) {
-
-                            mostrarMensajeRed("Job " + to_string(id) +
-                                              " cancelado y eliminado de la cola.");
-
-                        } else {
-
-                            auto it = mapaIdPid.find(id);
-
-                            if (it == mapaIdPid.end()) {
-
-                                mostrarMensajeRed("No existe un job con ID " + to_string(id) + ".");
-
-                            } else {
-
-                                // Buscar el Job
-                                bool yaCancelando = false;
-
-                                for (auto& job : RuningJobs) {
-
-                                    if (job.id == id) {
-
-                                        if (job.status == CANCELING) {
-                                            yaCancelando = true;
-                                        } else {
-                                            job.status = CANCELING;
-                                        }
-
-                                        break;
-                                    }
-                                }
-
-                                if (yaCancelando) {
-
-                                    mostrarMensajeRed("El job " + to_string(id) +
-                                                      " ya tiene una cancelacion pendiente.");
-
-                                } else if (enviarSenalPidfd(mapaIdPidfd.at(id), SIGTERM) == 0) {
-
-                                    if (programarCancelacion(id, logger, loop)) {
-
-                                        mostrarMensajeRed("Cancelacion solicitada para job " +
-                                                          to_string(id) + ". Timeout: 5000 ms.");
-
-                                    } else {
-
-                                        mostrarMensajeRed(
-                                            "SIGTERM enviado, pero no se pudo programar "
-                                            "el timeout de cancelacion.");
-                                    }
-
-                                } else {
-
-                                    logger->error("Error al enviar SIGTERM: {}", strerror(errno));
-
-                                    mostrarMensajeRed("Error al solicitar la cancelacion del job " +
-                                                      to_string(id) + ".");
-                                }
-                            }
-                        }
-
-                    } catch (const exception& e) {
-
-                        mostrarMensajeRed("ID invalido.");
-                    }
-                }
-            } else if (linea == "corriendo") {
-
-                if (RuningJobs.empty()) {
-
-                    mostrarMensajeRed("No hay jobs ejecutandose.");
-
-                } else {
-
-                    string mensaje = "Jobs activos:\n";
-
-                    for (const auto& job : RuningJobs) {
-
-                        auto it = mapaIdPid.find(job.id);
-
-                        pid_t pid = (it != mapaIdPid.end()) ? it->second : -1;
-
-                        mensaje += "ID: " + to_string(job.id) + " | PID: " + to_string(pid) +
-                                   " | Comando: " + job.command +
-                                   " | Estado: " + string(Jobs_tatus_str(job.status)) + "\n";
-                    }
-
-                    mostrarMensajeRed(mensaje);
-                }
-            } else if (linea == "cola") {
-
-                if (trabajosEnCola.empty()) {
-
-                    mostrarMensajeRed("No hay Jobs en cola.");
-
-                } else {
-
-                    string mensaje = "Jobs en cola:\n";
-
-                    auto auxiliar = trabajosEnCola;
-
-                    while (!auxiliar.empty()) {
-
-                        const auto& job = auxiliar.front();
-
-                        mensaje += "ID: " + to_string(job.id) + " | PID: --" +
-                                   " | Comando: " + job.command +
-                                   " | Estado: " + string(Jobs_tatus_str(job.status)) + "\n";
-
-                        auxiliar.pop();
-                    }
-
-                    mostrarMensajeRed(mensaje);
-                }
-            }
-
-            else if (linea == "jobs") {
-
-                string mensaje;
-
-                // ==========================================
-                // JOBS ACTIVOS
-                // ==========================================
-
-                if (RuningJobs.empty()) {
-
-                    mensaje += "No hay jobs ejecutandose.\n";
-
-                } else {
-
-                    mensaje += "Jobs activos:\n";
-
-                    for (const auto& job : RuningJobs) {
-
-                        auto it = mapaIdPid.find(job.id);
-
-                        pid_t pid = (it != mapaIdPid.end()) ? it->second : -1;
-
-                        mensaje += "ID: " + to_string(job.id) + " | PID: " + to_string(pid) +
-                                   " | Comando: " + job.command +
-                                   " | Estado: " + string(Jobs_tatus_str(job.status)) + "\n";
-                    }
-                }
-
-                // ==========================================
-                // JOBS EN COLA
-                // ==========================================
-
-                if (trabajosEnCola.empty()) {
-
-                    mensaje += "\nNo hay Jobs en cola.\n";
-
-                } else {
-
-                    mensaje += "\nJobs en cola:\n";
-
-                    auto auxiliar = trabajosEnCola;
-
-                    while (!auxiliar.empty()) {
-
-                        const auto& job = auxiliar.front();
-
-                        mensaje += "ID: " + to_string(job.id) + " | PID: --" +
-                                   " | Comando: " + job.command +
-                                   " | Estado: " + string(Jobs_tatus_str(job.status)) + "\n";
-
-                        auxiliar.pop();
-                    }
-                }
-
-                mostrarMensajeRed(mensaje);
-            }
-
-            else if (linea.rfind("correr ", 0) == 0) {
-
-                string comando = linea.substr(7);
-
-                if (comando.empty()) {
-
-                    mostrarMensajeRed("Debes escribir un comando.");
-
-                }
-
-                // Primero comprobar si hay espacio para ejecutar inmediatamente.
-                else if (RuningJobs.size() < MAX_JOBS) {
-
-                    JobID id = get_id(comando, LAUNCHED);
-
-                    if (id == -1) {
-
-                        mostrarMensajeRed("No se pudo registrar el job en SQLite.");
-
-                    } else {
-
-                        Job nuevoJob;
-                        nuevoJob.id = id;
-                        nuevoJob.command = comando;
-                        nuevoJob.status = LAUNCHED;
-
-                        correr(nuevoJob, logger, loop);
-                    }
-                }
-
-                // Si no hay espacio activo, comprobar si puede entrar en cola.
-                else if (trabajosEnCola.size() < MAX_COLA) {
-
-                    JobID id = get_id(comando, QUEUED);
-
-                    if (id == -1) {
-
-                        mostrarMensajeRed("No se pudo registrar el job en SQLite.");
-
-                    } else {
-
-                        Job nuevoJob;
-                        nuevoJob.id = id;
-                        nuevoJob.command = comando;
-                        nuevoJob.status = QUEUED;
-
-                        trabajosEnCola.push(nuevoJob);
-
-                        string mensaje = "Job creado en cola.\n"
-                                         "Job ID: " +
-                                         to_string(id) + "\n" +
-                                         "Posicion en cola: " + to_string(trabajosEnCola.size()) +
-                                         "/" + to_string(MAX_COLA);
-
-                        mostrarMensajeRed(mensaje);
-                    }
-                }
-
-                else {
-
-                    string mensaje = "Limite de trabajos alcanzado.\n"
-                                     "Activos: " +
-                                     to_string(MAX_JOBS) + " | Cola: " + to_string(MAX_COLA);
-
-                    mostrarMensajeRed(mensaje);
-                }
-            }
-
-            else if (linea == "correr") {
-
-                mostrarMensajeRed("Debes escribir un comando despues de 'correr'.");
-            }
-
-            else if (linea.empty()) {
-            }
-
-            else {
-
-                mostrarMensajeRed("Comando invalido.");
-            }
+            mostrarMensajeRed(procesarComando(linea, dbCOnn, logger, loop));
         }
 
         procesandoComandoTerminal = false;
@@ -1480,9 +839,6 @@ int main() {
 
     // Cerrar servidor.
     close(servidor);
-
-    // Liberar sentencia SQLite.
-    sqlite3_finalize(insert_job_stmt);
 
     return 0;
 }

@@ -67,6 +67,7 @@ add_executable(juan
     src/timestamp.cpp
     src/juan_session.cpp
     src/event_loop.cpp
+    src/cliente.cpp
 )
 
 add_dependencies(juan readline_external)
