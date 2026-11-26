@@ -68,6 +68,9 @@ add_executable(juan
     src/juan_session.cpp
     src/event_loop.cpp
     src/cliente.cpp
+    src/seguridad_red.cpp
+    src/protocolo.cpp
+    src/consulta_log.cpp
 )
 
 add_dependencies(juan readline_external)

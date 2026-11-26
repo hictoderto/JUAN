@@ -1,5 +1,7 @@
 #include "cliente.h"
-
+#include "consulta_log.h"
+#include "protocolo.h"
+#include "seguridad_red.h"
 #include <algorithm>
 #include <arpa/inet.h>
 #include <cerrno>
@@ -76,6 +78,7 @@ string Cliente::procesarComando(const string& comando) {
                "  corriendo      - Mostrar jobs activos\n"
                "  cola           - Mostrar jobs en cola\n"
                "  jobs           - Mostrar todos los jobs\n"
+               "  log [cantidad] - Consultar log (solo local)\n"
                "  salir          - Cerrar esta conexion";
     }
 
@@ -349,6 +352,16 @@ string Cliente::procesarComando(const string& comando) {
     }
 
     // ==========================================
+    // CONSULTAR LOG
+    // ==========================================
+    if (esComandoLog(comando)) {
+
+        logger->flush();
+
+        return procesarComandoLog(comando);
+    }
+
+    // ==========================================
     // COMANDO INVALIDO
     // ==========================================
     return "Comando invalido. Escribe 'ayuda' para ver los comandos.";
@@ -390,7 +403,7 @@ bool Cliente::programarCancelacion(JobID id) {
 
         if (enviarSenalPidfd(pidfd, SIGKILL) == 0) {
 
-            mostrarMensajeRed("[TIMEOUT] Job " + to_string(id) + ": se envio SIGKILL.");
+            logger->info("[TIMEOUT] Job {}: se envio SIGKILL.", id);
 
         } else if (errno != ESRCH) {
 
@@ -619,14 +632,13 @@ void Cliente::procesarTerminacionPidfd(int pidfd) {
 
         pid_t pid = info.si_pid;
 
-        mostrarMensajeRed("[JOB TERMINADO] ID: " + to_string(id) + " | PID: " + to_string(pid) +
-                          " | Comando: " + jobIt->command);
+        logger->info("[JOB TERMINADO] ID: {} | PID: {} | Comando: {}", id, pid, jobIt->command);
 
         if (info.si_code == CLD_EXITED) {
 
             int codigo = info.si_status;
 
-            mostrarMensajeRed("Codigo: " + to_string(codigo));
+            logger->info("Job {} terminado con codigo {}", id, codigo);
 
             jobIt->result = codigo;
 
@@ -636,7 +648,7 @@ void Cliente::procesarTerminacionPidfd(int pidfd) {
 
             int senal = info.si_status;
 
-            mostrarMensajeRed("Terminado por senal: " + to_string(senal));
+            logger->info("Job {} terminado por senal {}", id, senal);
 
             jobIt->result = -senal;
 
@@ -809,7 +821,8 @@ void Cliente::procesarEventoCliente(int fd, FDEventFlags eventos) {
     // ==========================================
     // RECEPCION DE DATOS
     // ==========================================
-    if (!desconectar && (eventos & (EPOLLIN | EPOLLRDHUP))) {
+    if (!desconectar && !clienteIt->second.cerrarDespuesDeEnviar &&
+        (eventos & (EPOLLIN | EPOLLRDHUP))) {
 
         char bufferRed[1024];
 
@@ -875,8 +888,36 @@ void Cliente::procesarEventoCliente(int fd, FDEventFlags eventos) {
             if (comando.empty()) {
                 continue;
             }
+            // ==========================================
+            // VALIDAR VERSION DEL PROTOCOLO
+            // ==========================================
+            if (!clienteIt->second.protocoloValidado) {
 
-            mostrarMensajeRed("[RED] " + comando);
+                if (Protocolo::validar(comando)) {
+
+                    clienteIt->second.protocoloValidado = true;
+
+                    clienteIt->second.salida += Protocolo::respuestaCorrecta();
+
+                    clienteIt->second.salida += "JUAN-RED> ";
+
+                    logger->info("Protocolo validado para cliente {}", fd);
+
+                } else {
+
+                    clienteIt->second.salida += Protocolo::respuestaError();
+
+                    clienteIt->second.cerrarDespuesDeEnviar = true;
+
+                    clienteIt->second.entrada.clear();
+
+                    logger->info("Protocolo incompatible para cliente {}", fd);
+
+                    break;
+                }
+
+                continue;
+            }
 
             sockaddr_in direccion{};
 
@@ -892,7 +933,16 @@ void Cliente::procesarEventoCliente(int fd, FDEventFlags eventos) {
             }
 
             // Procesar el comando mediante la clase.
-            string respuesta = procesarComando(comando);
+            string respuesta;
+
+            if (esComandoLog(comando)) {
+
+                respuesta = "Comando disponible solo en terminal local.";
+
+            } else {
+
+                respuesta = procesarComando(comando);
+            }
 
             clienteIt->second.salida += respuesta;
 
@@ -900,8 +950,9 @@ void Cliente::procesarEventoCliente(int fd, FDEventFlags eventos) {
 
                 clienteIt->second.cerrarDespuesDeEnviar = true;
 
-                break;
+                clienteIt->second.entrada.clear();
 
+                break;
             } else {
 
                 clienteIt->second.salida += "\nJUAN-RED> ";
@@ -974,11 +1025,11 @@ void Cliente::procesarEventoCliente(int fd, FDEventFlags eventos) {
     // ==========================================
     // ACTUALIZAR INTERES DE EVENTOS
     // ==========================================
-    FDEventFlags nuevosEventos = EPOLLRDHUP;
+    FDEventFlags nuevosEventos = 0;
 
     if (!clienteIt->second.cerrarDespuesDeEnviar) {
 
-        nuevosEventos |= EPOLLIN;
+        nuevosEventos |= EPOLLIN | EPOLLRDHUP;
     }
 
     if (!clienteIt->second.salida.empty()) {
@@ -1028,7 +1079,6 @@ void Cliente::aceptarClientes(int servidor) {
         if (cliente == -1) {
 
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
-
                 break;
             }
 
@@ -1041,7 +1091,26 @@ void Cliente::aceptarClientes(int servidor) {
             break;
         }
 
-        // Registrar cliente en el mapa.
+        // Obtener IP del cliente.
+        char ipCliente[INET_ADDRSTRLEN]{};
+
+        if (inet_ntop(AF_INET, &direccionCliente.sin_addr, ipCliente, sizeof(ipCliente)) ==
+            nullptr) {
+
+            close(cliente);
+            continue;
+        }
+
+        // Validar si pertenece a la LAN autorizada.
+        if (!ipAutorizada(ipCliente, "192.168.1.0", "255.255.255.0")) {
+
+            logger->info("Conexion rechazada desde IP {}", ipCliente);
+
+            close(cliente);
+            continue;
+        }
+
+        // Registrar cliente autorizado.
         clientes.emplace(cliente, ClienteTCP{});
 
         // Registrar cliente en EventLoop.
@@ -1062,17 +1131,12 @@ void Cliente::aceptarClientes(int servidor) {
 
         handlesEventos[cliente] = *eventoCliente;
 
-        // Obtener IP del cliente.
-        char ip[INET_ADDRSTRLEN]{};
-
-        inet_ntop(AF_INET, &direccionCliente.sin_addr, ip, sizeof(ip));
-
-        mostrarMensajeRed("[RED] Cliente conectado: " + string(ip));
-
         // Mensaje de bienvenida.
-        clientes[cliente].salida = "Conectado al servidor JUAN.\nJUAN-RED> ";
+        // Enviar version del protocolo.
+        clientes[cliente].salida = Protocolo::bienvenida();
 
-        logger->info("Cliente conectado con IP {}", ip);
+        // Registrar conexion solamente en el log.
+        logger->info("Cliente autorizado conectado desde IP {}", ipCliente);
     }
 }
 // ==========================================
@@ -1164,6 +1228,9 @@ void Cliente::procesarTerminal(FDEventFlags eventos) {
         string linea = std::move(comandosTerminal.front());
 
         comandosTerminal.pop();
+
+        // Registrar comando recibido desde la terminal principal.
+        logger->info("Se recibio comando '{}' desde terminal local", linea);
 
         procesandoComandoTerminal = true;
 

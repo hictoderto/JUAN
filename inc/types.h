@@ -24,9 +24,14 @@ using std::shared_ptr;
 using str_vw = std::string_view;
 
 struct ClienteTCP {
+
     std::string entrada;
+
     std::string salida;
+
     bool cerrarDespuesDeEnviar = false;
+
+    bool protocoloValidado = false;
 };
 } // namespace juan
 #endif /* ifndef JUAN_TYPES_H */
