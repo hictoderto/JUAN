@@ -80,6 +80,7 @@ class Cliente {
     void correr(Job nuevoJob);
 
     void procesarTerminacionPidfd(int pidfd);
+    void finalizarJob(int pidfd);
     void guardarLanzamiento(JobID id);
 
     void guardarFinalizacion(const Job& job);

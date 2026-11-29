@@ -71,6 +71,7 @@ add_executable(juan
     src/protocolo.cpp
     src/consulta_log.cpp
     src/parser.cpp
+    src/resource_usage.cpp
 )
 
 add_dependencies(juan readline_external)

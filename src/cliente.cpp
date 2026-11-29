@@ -2,6 +2,7 @@
 #include "consulta_log.h"
 #include "parser.h"
 #include "protocolo.h"
+#include "resource_usage.h"
 #include "seguridad_red.h"
 #include "timestamp.h"
 #include <algorithm>
@@ -93,9 +94,12 @@ string Cliente::procesarComando(const string& comando) {
     if (comando == "status") {
 
         string respuesta;
+
         respuesta += "JUAN funcionando...\n";
 
         respuesta += "Clientes conectados: " + to_string(clientes.size()) + "\n";
+
+        respuesta += view();
 
         respuesta +=
             "Jobs activos: " + to_string(RuningJobs.size()) + "/" + to_string(MAX_JOBS) + "\n";
@@ -162,7 +166,7 @@ string Cliente::procesarComando(const string& comando) {
                 return "El job " + to_string(id) + " ya tiene una cancelacion pendiente.";
             }
 
-            if (enviarSenalPidfd(mapaIdPidfd.at(id), SIGTERM) == 0) {
+            if (kill(-it->second, SIGTERM) == 0) {
 
                 if (!programarCancelacion(id)) {
 
@@ -174,7 +178,7 @@ string Cliente::procesarComando(const string& comando) {
                        ". Timeout: " + to_string(TIMEOUT_CANCELACION_MS) + " ms.";
             }
 
-            logger->error("Error al enviar SIGTERM: {}", strerror(errno));
+            logger->error("Error al enviar SIGTERM al grupo: {}", strerror(errno));
 
             return "Error al solicitar la cancelacion del job " + to_string(id) + ".";
 
@@ -193,7 +197,7 @@ string Cliente::procesarComando(const string& comando) {
             return "No hay jobs ejecutandose.";
         }
 
-        string respuesta = "Jobs activos:\n";
+        string respuesta = "Jobs activos:\n\n";
 
         for (const auto& job : RuningJobs) {
 
@@ -204,6 +208,17 @@ string Cliente::procesarComando(const string& comando) {
             respuesta += "ID: " + to_string(job.id) + " | PID: " + to_string(pid) +
                          " | Comando: " + job.command +
                          " | Estado: " + string(Jobs_tatus_str(job.status)) + "\n";
+
+            if (pid > 0) {
+
+                respuesta += view_group(pid);
+
+            } else {
+
+                respuesta += "Recursos no disponibles.\n";
+            }
+
+            respuesta += "\n";
         }
 
         return respuesta;
@@ -404,26 +419,41 @@ bool Cliente::programarCancelacion(JobID id) {
     auto plazo = Reloj::now() + std::chrono::milliseconds(TIMEOUT_CANCELACION_MS);
 
     auto resultado = loop.add_deadline_event(plazo, [this, id]() {
-        // El deadline ya se está ejecutando.
         temporizadoresCancelacion.erase(id);
 
-        auto it = mapaIdPidfd.find(id);
+        auto it = mapaIdPid.find(id);
 
-        // Si el proceso ya terminó, no hacer nada.
-        if (it == mapaIdPidfd.end()) {
+        if (it == mapaIdPid.end()) {
             return;
         }
 
-        int pidfd = it->second;
+        pid_t pgid = it->second;
 
-        if (enviarSenalPidfd(pidfd, SIGKILL) == 0) {
+        if (kill(-pgid, SIGKILL) == 0) {
 
-            logger->info("[TIMEOUT] Job {}: se envio SIGKILL.", id);
+            logger->info("[TIMEOUT] Job {}: se envio SIGKILL al grupo {}.", id, pgid);
 
         } else if (errno != ESRCH) {
 
-            logger->error("Error enviando SIGKILL al job {}: {}", id, strerror(errno));
+            logger->error("Error enviando SIGKILL al grupo del job {}: {}", id, strerror(errno));
         }
+
+        auto pidfdIt = mapaIdPidfd.find(id);
+
+        if (pidfdIt == mapaIdPidfd.end()) {
+            return;
+        }
+
+        int pidfd = pidfdIt->second;
+
+        // Si el evento fue retirado, el padre ya termino.
+        if (handlesEventos.find(pidfd) == handlesEventos.end()) {
+
+            finalizarJob(pidfd);
+        }
+
+        // Si el padre sigue activo, EventLoop detectara
+        // su terminacion mediante pidfd.
     });
 
     if (!resultado) {
@@ -512,6 +542,11 @@ void Cliente::correr(Job nuevoJob) {
     // Proceso hijo.
     if (child == 0) {
 
+        // Crear un grupo de procesos independiente.
+        if (setpgid(0, 0) == -1) {
+            _exit(126);
+        }
+
         string logFileNameOut = "logs/job_output/" + to_string(nuevoJob.id) + ".log";
 
         string logFileNameErr = "logs/job_error/" + to_string(nuevoJob.id) + ".log";
@@ -544,6 +579,26 @@ void Cliente::correr(Job nuevoJob) {
         execl("/bin/sh", "sh", "-c", nuevoJob.command.c_str(), nullptr);
 
         _exit(127);
+    }
+
+    // Establecer el grupo de procesos desde el padre.
+    if (setpgid(child, child) == -1) {
+
+        if (errno != EACCES && errno != ESRCH) {
+
+            logger->error("Error creando grupo de procesos: {}", strerror(errno));
+
+            kill(child, SIGKILL);
+
+            waitpid(child, nullptr, 0);
+
+            nuevoJob.status = FAILED;
+            nuevoJob.result = -1;
+
+            guardarFinalizacion(nuevoJob);
+
+            return;
+        }
     }
 
     // Proceso padre: abrir pidfd.
@@ -605,6 +660,43 @@ void Cliente::correr(Job nuevoJob) {
 // PROCESAR TERMINACION DE JOB
 // ==========================================
 void Cliente::procesarTerminacionPidfd(int pidfd) {
+
+    auto fdIt = mapaFdJob.find(pidfd);
+
+    if (fdIt == mapaFdJob.end()) {
+        return;
+    }
+
+    JobID id = fdIt->second;
+
+    auto timeoutIt = temporizadoresCancelacion.find(id);
+
+    // Si existe una cancelacion pendiente, conservar el
+    // proceso principal sin recolectarlo hasta el timeout.
+    if (timeoutIt != temporizadoresCancelacion.end()) {
+
+        auto handleIt = handlesEventos.find(pidfd);
+
+        if (handleIt != handlesEventos.end()) {
+
+            auto resultado = loop.remove_fd_event(handleIt->second);
+
+            if (!resultado) {
+                logger->error("Error retirando evento del job {}", id);
+                return;
+            }
+
+            handlesEventos.erase(handleIt);
+        }
+
+        logger->info("Job {}: proceso principal terminado, esperando timeout.", id);
+
+        return;
+    }
+
+    finalizarJob(pidfd);
+}
+void Cliente::finalizarJob(int pidfd) {
 
     auto fdIt = mapaFdJob.find(pidfd);
 
