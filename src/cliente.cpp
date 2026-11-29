@@ -14,6 +14,7 @@
 #include <exception>
 #include <fcntl.h>
 #include <iostream>
+#include <limits>
 #include <netinet/in.h>
 #include <readline/history.h>
 #include <readline/readline.h>
@@ -78,6 +79,7 @@ string Cliente::procesarComando(const string& comando) {
 
         return "Comandos disponibles:\n"
                "  ayuda          - Mostrar ayuda\n"
+               "  status <id>    - Mostrar estado y recursos de un job\n"
                "  status         - Mostrar estados de JUAN\n"
                "  correr <cmd>   - Ejecutar comando Linux\n"
                "  cancelar <id>  - Cancelar un job\n"
@@ -86,6 +88,29 @@ string Cliente::procesarComando(const string& comando) {
                "  jobs           - Mostrar todos los jobs\n"
                "  log [cantidad] - Consultar log (solo local)\n"
                "  salir          - Cerrar esta conexion";
+    }
+    if (comando.rfind("status ", 0) == 0) {
+
+        try {
+
+            std::string argumento = comando.substr(7);
+
+            std::size_t posicion = 0;
+
+            long long valor = std::stoll(argumento, &posicion);
+
+            if (posicion != argumento.size() || valor <= 0 ||
+                valor > std::numeric_limits<JobID>::max()) {
+
+                return "ID invalido.\n";
+            }
+
+            return statusJob(static_cast<JobID>(valor));
+
+        } catch (const std::exception&) {
+
+            return "Uso: status <id>\n";
+        }
     }
 
     // ==========================================
@@ -1632,4 +1657,39 @@ void Cliente::guardarFinalizacion(const Job& job) {
     }
 
     sqlite3_finalize(stmt);
+}
+std::string Cliente::statusJob(JobID id) {
+
+    auto jobIt = std::find_if(RuningJobs.begin(), RuningJobs.end(),
+                              [id](const Job& job) { return job.id == id; });
+
+    if (jobIt == RuningJobs.end()) {
+        return "No existe un job en ejecucion con ese ID.\n";
+    }
+
+    auto pidIt = mapaIdPid.find(id);
+
+    if (pidIt == mapaIdPid.end()) {
+        return "No se encontro el PID del job.\n";
+    }
+
+    pid_t pid = pidIt->second;
+
+    std::string respuesta;
+
+    respuesta += "Estado del job:\n\n";
+    respuesta += "ID: " + std::to_string(id) + "\n";
+    respuesta += "PID: " + std::to_string(pid) + "\n";
+    respuesta += "PGID: " + std::to_string(pid) + "\n";
+    respuesta += "Comando: " + jobIt->command + "\n";
+
+    if (jobIt->status == CANCELING) {
+        respuesta += "Estado: cancelando\n";
+    } else {
+        respuesta += "Estado: en ejecucion\n";
+    }
+
+    respuesta += view_group(pid);
+
+    return respuesta;
 }

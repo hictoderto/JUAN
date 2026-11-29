@@ -84,6 +84,7 @@ class Cliente {
     void guardarLanzamiento(JobID id);
 
     void guardarFinalizacion(const Job& job);
+    std::string statusJob(JobID id);
 
     JobID registrarJobRed(const std::string& comando, s8 estado);
 
