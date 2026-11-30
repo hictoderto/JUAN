@@ -1,0 +1,68 @@
+# Línea base de requisitos
+
+Fuente: documentos oficiales 02 y 03. Aprobación formal pendiente de registrar.
+
+- **RF-01**. El sistema deberá aceptar el envío de un comando o programa con sus argumentos y devolver un identificador único de trabajo.
+- **RF-02**. El sistema deberá validar la solicitud y rechazar entradas vacías, mal formadas o no autorizadas con un mensaje útil.
+- **RF-03**. El sistema deberá mantener una cola cuando no exista capacidad inmediata de ejecución.
+- **RF-04**. El sistema deberá ejecutar trabajos en procesos separados sin bloquear la atención de nuevas solicitudes.
+- **RF-05**. El sistema deberá permitir configurar un máximo de trabajos simultáneos y respetarlo.
+- **RF-06**. El sistema deberá representar, como mínimo, los estados QUEUED, RUNNING, SUCCEEDED, FAILED y CANCELED.
+- **RF-07**. El sistema deberá registrar tiempos de recepción, inicio y terminación, además del código de salida cuando aplique.
+- **RF-08**. El usuario deberá poder consultar el estado y metadatos de un trabajo por su ID.
+- **RF-09**. El usuario deberá poder listar trabajos con filtros básicos por estado.
+- **RF-10**. El usuario deberá poder solicitar la cancelación de un trabajo en cola o en ejecución; el sistema deberá reflejar el resultado.
+- **RF-11**. El sistema deberá capturar stdout y stderr sin mezclarlos y permitir su consulta.
+- **RF-12**. El sistema deberá conservar metadatos y resultados mínimos después de reiniciar el servicio.
+- **RF-13**. Al arrancar, el sistema deberá recuperar el historial persistido y marcar coherentemente los trabajos interrumpidos.
+- **RF-14**. El sistema deberá producir una bitácora de eventos operativos y errores con marca temporal e identificador de trabajo.
+- **RF-15**. El servicio deberá iniciar y detenerse de forma controlada, sin aceptar trabajos nuevos durante el cierre.
+- **RF-16**. La configuración deberá permitir definir directorio de datos, límite de concurrencia, interfaz y puerto de escucha.
+- **RF-17**. El cliente deberá ofrecer ayuda de uso y códigos de salida adecuados para éxito y error.
+- **RF-18**. Un cliente en otro equipo deberá poder enviar, consultar, listar y cancelar trabajos mediante un protocolo documentado.
+- **RF-19**. El servicio deberá admitir operación local y remota sin cambiar la semántica de las operaciones.
+- **RF-20**. El servicio deberá restringir el acceso remoto a una lista configurable de redes o direcciones permitidas de la LAN/VPN.
+- **RF-21**. El protocolo deberá delimitar mensajes, identificar errores y tolerar lecturas o escrituras parciales.
+- **RF-22**. El sistema deberá manejar desconexiones del cliente sin terminar el servicio ni corromper trabajos.
+- **RF-23**. El servicio deberá rechazar solicitudes que excedan límites configurados y registrarlas.
+- **RF-24**. El administrador deberá poder consultar un resumen de salud: servicio activo, trabajos en ejecución, en cola y errores recientes.
+- **RF-25**. Cuando la cola alcance su capacidad configurada, el sistema deberá rechazar nuevas solicitudes de forma explícita, sin bloquear indefinidamente ni perder trabajos aceptados.
+- **RF-26**. Dos solicitudes concurrentes de cancelación sobre el mismo trabajo deberán producir un estado final coherente y respuestas comprensibles para ambos clientes.
+- **RF-27**. Una solicitud duplicada o reenviada no deberá crear estados contradictorios; el equipo deberá documentar la semántica elegida para identificar o tratar duplicados.
+- **RF-28**. Si un cliente se desconecta durante una solicitud, el servicio deberá conservar un estado coherente y documentar si la operación fue aceptada, rechazada o quedó sin efecto.
+- **RF-29**. Si un proceso hijo termina inesperadamente, el servicio deberá detectar el evento, liberar sus recursos y registrar un estado terminal con información de diagnóstico.
+- **RF-30**. Si un trabajo no termina después de la solicitud normal de cancelación, el sistema deberá aplicar una política de escalamiento documentada y verificable.
+- **RNF-01**. El producto deberá compilar y ejecutarse en una distribución Linux declarada por el equipo.
+- **RNF-02**. La construcción deberá ser reproducible desde un clon limpio mediante instrucciones y dependencias documentadas.
+- **RNF-03**. El código no deberá requerir privilegios de root para su operación normal.
+- **RNF-04**. Con el límite configurado en 3, el sistema deberá mantener al menos 3 trabajos simultáneos durante una prueba controlada.
+- **RNF-05**. La consulta de estado deberá responder en máximo 1 segundo para 100 trabajos almacenados en el entorno de prueba.
+- **RNF-06**. El servicio deberá soportar al menos 500 registros de trabajos sin pérdida de metadatos.
+- **RNF-07**. La cola no deberá iniciar más procesos que el límite de concurrencia.
+- **RNF-08**. Una solicitud inválida o una desconexión de cliente no deberá terminar el servicio.
+- **RNF-09**. La terminación anormal de un trabajo no deberá afectar a otros trabajos.
+- **RNF-10**. Tras reinicio, el sistema no deberá reportar como RUNNING un proceso que ya no controla.
+- **RNF-11**. Los archivos persistentes deberán escribirse de forma que se evite dejar un estado parcialmente actualizado.
+- **RNF-12**. El servicio no deberá escuchar en interfaces públicas de forma predeterminada.
+- **RNF-13**. El acceso remoto deberá limitarse a localhost, subredes privadas autorizadas o VPN configurada.
+- **RNF-14**. El sistema deberá validar longitudes y formato de todos los mensajes de red.
+- **RNF-15**. Los registros no deberán exponer secretos ni contenido sensible de configuración.
+- **RNF-16**. El proceso deberá aplicar el principio de mínimo privilegio y documentar el modelo de amenazas básico.
+- **RNF-17**. El código deberá organizarse en módulos con responsabilidades identificables y sin archivos monolíticos injustificados.
+- **RNF-18**. Las interfaces públicas y decisiones relevantes deberán documentarse.
+- **RNF-19**. El repositorio deberá compilar sin advertencias nuevas bajo las opciones acordadas por el equipo.
+- **RNF-20**. Las pruebas automatizadas deberán poder ejecutarse con un único comando documentado.
+- **RNF-21**. Los mensajes de error deberán indicar la operación, causa y acción sugerida cuando sea posible.
+- **RNF-22**. La bitácora deberá permitir correlacionar una solicitud con su trabajo.
+- **RNF-23**. La guía de usuario deberá permitir instalar, iniciar, enviar y consultar un trabajo sin asistencia del equipo.
+- **RNF-24**. El protocolo deberá funcionar con mensajes fragmentados y múltiples solicitudes secuenciales.
+- **RNF-25**. El servicio deberá liberar sockets y procesos hijos al cerrar.
+- **RNF-26**. Cualquier umbral modificado deberá justificarse, aprobarse y reflejarse en el plan de verificación antes de la revisión final.
+- **RNF-27**. Las transiciones de estado deberán ser consistentes ante solicitudes concurrentes; no se admitirán combinaciones imposibles o regresiones de estado.
+- **RNF-28**. Las actualizaciones persistentes deberán ser atómicas o recuperables; una interrupción durante la escritura no deberá dejar el repositorio de datos inutilizable.
+- **RNF-29**. El sistema deberá aplicar backpressure o rechazo explícito cuando alcance sus límites de cola, memoria, descriptores o clientes.
+- **RNF-30**. Después de un cierre o falla, el servicio no deberá dejar procesos huérfanos bajo su responsabilidad.
+- **RNF-31**. La recuperación deberá distinguir trabajos pendientes, terminados e interrumpidos sin reportar ejecución inexistente.
+- **RNF-32**. El protocolo deberá definir compatibilidad de versión y rechazar mensajes incompatibles de forma explícita.
+- **RNF-33**. Las pruebas de estrés deberán demostrar liberación de memoria, procesos, archivos y sockets al concluir.
+- **RNF-34**. Toda decisión que modifique seguridad, consistencia o recuperación deberá incluir análisis de riesgo y prueba asociada.

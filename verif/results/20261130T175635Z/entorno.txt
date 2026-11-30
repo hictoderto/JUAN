@@ -1,0 +1,69 @@
+lun 30 nov 2026 17:56:35 UTC
+7c8ce1b8901b7b240f78c86e3ec1e50d6b0bbd8e
+?? docs/ai-usage/11-revision-documental.md
+?? docs/decisions/adr-005.md
+?? docs/decisions/adr-006.md
+?? docs/decisions/adr-007.md
+?? docs/decisions/adr-008.md
+?? docs/decisions/adr-009.md
+?? docs/decisions/adr-010.md
+?? docs/requirements.md
+?? docs/tecnical-guide/README.md
+?? docs/tecnical-guide/configuracion-ejemplo.md
+?? docs/user-guide/README.md
+?? project-management/brechas.md
+?? project-management/hitos-y-revisiones.md
+?? verif/results/20261130T175635Z/
+?? verif/scripts/verif_documentacion.sh
+?? verif/test-cases/TC-001.md
+?? verif/test-cases/TC-002.md
+?? verif/test-cases/TC-003.md
+?? verif/test-cases/TC-004.md
+?? verif/test-cases/TC-005.md
+?? verif/test-cases/TC-006.md
+?? verif/test-cases/TC-007.md
+?? verif/test-cases/TC-008.md
+?? verif/test-cases/TC-009.md
+?? verif/test-cases/TC-010.md
+?? verif/test-cases/TC-011.md
+?? verif/test-cases/TC-012.md
+?? verif/test-cases/TC-013.md
+?? verif/test-cases/TC-014.md
+?? verif/test-cases/TC-015.md
+?? verif/test-cases/TC-016.md
+?? verif/test-cases/TC-017.md
+?? verif/test-cases/TC-018.md
+?? verif/test-cases/TC-019.md
+?? verif/test-cases/TC-020.md
+?? verif/test-cases/TC-021.md
+?? verif/test-cases/TC-022.md
+?? verif/test-cases/TC-023.md
+?? verif/test-cases/TC-024.md
+?? verif/test-cases/TC-025.md
+?? verif/test-cases/TC-026.md
+?? verif/test-cases/TC-027.md
+?? verif/test-cases/TC-028.md
+?? verif/test-cases/TC-029.md
+Linux tertoderto-HP-OmniBook-X-Flip-Laptop-14-fk0xxx 7.0.0-38-generic #38~24.04.4-Ubuntu SMP PREEMPT_DYNAMIC Mon Sep 14 16:37:11 UTC 2 x86_64 x86_64 x86_64 GNU/Linux
+PRETTY_NAME="Zorin OS 18.1"
+NAME="Zorin OS"
+VERSION_ID="18"
+VERSION="18.1"
+VERSION_CODENAME=noble
+ID=zorin
+ID_LIKE="ubuntu debian"
+HOME_URL="https://zorin.com/os/"
+SUPPORT_URL="https://help.zorin.com/"
+BUG_REPORT_URL="https://zorin.com/os/feedback/"
+PRIVACY_POLICY_URL="https://zorin.com/legal/privacy/"
+UBUNTU_CODENAME=noble
+LOGO=zorin-logo
+uid=1000(tertoderto) gid=1000(tertoderto) groups=1000(tertoderto),4(adm),24(cdrom),27(sudo),30(dip),46(plugdev),100(users),117(lpadmin),125(sambashare)
+g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+Copyright (C) 2023 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+cmake version 3.28.3
+
+CMake suite maintained and supported by Kitware (kitware.com/cmake).

@@ -1,0 +1,1 @@
+CTest exit=0; revisar casos individuales, no equivale a aceptación
