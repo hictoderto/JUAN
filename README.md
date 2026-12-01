@@ -4,9 +4,9 @@
 
 JUAN (**Job Utility And Network-runner**) es un proyecto desarrollado para la materia **Programación de Sistemas Avanzados 2026B**.
 
-El proyecto tiene como objetivo desarrollar un sistema para **recibir, administrar, ejecutar y monitorear trabajos**, permitiendo su operación local y, posteriormente, mediante una red privada.
+El proyecto tiene como objetivo desarrollar un sistema para **recibir, administrar, ejecutar y monitorear trabajos**, permitiendo su operación local y mediante una red privada.
 
-Actualmente, JUAN se encuentra en una **etapa de desarrollo activo**. Ya cuenta con una implementación funcional para la ejecución y administración básica de trabajos locales, mientras que otras funcionalidades, pruebas, documentación y componentes del sistema continúan en desarrollo.
+Actualmente, JUAN se encuentra en una **etapa de desarrollo activo**. Ya cuenta con una implementación funcional para la ejecución y administración de trabajos locales y remotos, mientras que otras funcionalidades, pruebas, documentación y componentes del sistema continúan en desarrollo.
 
 ---
 
@@ -22,7 +22,7 @@ Actualmente, JUAN se encuentra en una **etapa de desarrollo activo**. Ya cuenta 
 
 **Estado:** En desarrollo
 
-Actualmente JUAN cuenta con una primera implementación funcional que permite:
+Actualmente JUAN cuenta con una implementación funcional que permite:
 
 * Crear y ejecutar trabajos como procesos independientes.
 * Asignar un identificador único a cada trabajo.
@@ -36,7 +36,12 @@ Actualmente JUAN cuenta con una primera implementación funcional que permite:
 * Mantener información básica de los trabajos mediante SQLite.
 * Mantener el servicio activo después de recibir comandos inválidos.
 
-La implementación continúa en desarrollo y posteriormente se incorporarán mejoras relacionadas con persistencia, pruebas, manejo de errores, documentación, comunicación mediante red y otras funcionalidades definidas en los requisitos del proyecto.
+* Administrar una cola de hasta 5 trabajos y ejecutar hasta 5 simultáneamente.
+* Atender clientes TCP mediante un protocolo versionado y restricciones de red.
+* Monitorear CPU, memoria y grupos de procesos.
+* Separar las salidas estándar y de error por trabajo.
+
+La implementación continúa en desarrollo; quedan pendientes mejoras de configuración, recuperación y verificación.
 
 ---
 
@@ -44,8 +49,8 @@ La implementación continúa en desarrollo y posteriormente se incorporarán mej
 
 Para compilar y ejecutar la versión actual de JUAN se necesita un sistema Linux y contar con las siguientes herramientas:
 
-* **CMake**
-* **Compilador de C++ 23+**
+* **CMake 3.15 o superior**
+* **Compilador y biblioteca estándar compatibles con C++23 (`std::move_only_function`)**
 * **Git**
 * **Conexión a Internet durante la configuración inicial**, necesaria para obtener las dependencias del proyecto, incluyendo SQLite mediante el sistema de construcción utilizado.
 
@@ -55,8 +60,11 @@ Para compilar y ejecutar la versión actual de JUAN se necesita un sistema Linux
 | -------------- | --------------------------------------------- |
 | CMake          | Configuración y construcción del proyecto     |
 | Compilador C++ | Compilación del código fuente                 |
+| GNU Readline 8.3 | Consola interactiva |
+| GoogleTest 1.16.0 | Pruebas unitarias |
+| ncurses / tinfo | Dependencias de Readline |
 | SQLite         | Persistencia de información de los trabajos   |
-| POSIX/Linux    | Procesos, `fork`, `exec`, señales y `waitpid` |
+| POSIX/Linux    | Procesos, `fork`, `exec`, señales, epoll, pidfd y `waitid` |
 
 > **Nota:** JUAN utiliza funcionalidades específicas de sistemas Linux/POSIX, por lo que la versión actual está destinada a ejecutarse en Linux.
 
@@ -81,7 +89,7 @@ cd JUAN
 Para trabajar específicamente con la rama de desarrollo actual:
 
 ```bash
-git checkout commands
+git checkout integracion-final
 ```
 
 ---
@@ -108,7 +116,7 @@ Verifica Git:
 git --version
 ```
 
-Si alguna de estas herramientas no está instalada, debe instalarse antes de continuar.
+Si alguna de estas herramientas no está instalada, debe instalarse antes de continuar. En Debian/Ubuntu se puede utilizar `make install-deps` para instalar las dependencias del sistema. Comprueba que el compilador instalado soporte C++23 y que el kernel soporte pidfd.
 
 ---
 
@@ -167,9 +175,13 @@ Los comandos disponibles actualmente son:
 | `help`             | Alias de `ayuda`                                                    |
 | `status`           | Muestra el estado general de JUAN y la cantidad de trabajos activos |
 | `correr <comando>` | Ejecuta un comando de Linux como un nuevo trabajo                   |
-| `jobs`             | Muestra los trabajos actualmente en ejecución                       |
+| `status <id>` | Consulta un trabajo activo y sus recursos |
+| `corriendo` | Muestra los trabajos activos y su consumo de recursos |
+| `cola` | Muestra los trabajos en espera |
+| `jobs` | Muestra trabajos activos y en cola |
+| `log [cantidad]` | Consulta el log general (solo local; por defecto 20 líneas) |
 | `cancelar <id>`    | Solicita la cancelación de un trabajo mediante su ID                |
-| `salir`            | Finaliza JUAN después de esperar a los trabajos activos             |
+| `salir`            | Finaliza JUAN si no hay trabajos activos ni en cola; en TCP desconecta al cliente             |
 | `exit`             | Alias de `salir`                                                    |
 
 ---
@@ -185,13 +197,14 @@ JUAN> ayuda
 Ejemplo:
 
 ```text
-Comandos disponibles:
-  ayuda   - Mostrar ayuda
-  status  - Mostrar estados
-  correr  - Ejecutar comando Linux
-  cancelar <id>  - cancela un proceso en ejecucion
-  jobs    - Mostrar procesos
-  salir   - Cerrar JUAN
+Comandos disponibles (resumen):
+  ayuda / help
+  status / status <id>
+  correr <comando>
+  corriendo / cola / jobs
+  cancelar <id>
+  log [cantidad]
+  salir / exit
 ```
 
 ---
@@ -214,15 +227,13 @@ JUAN crea un proceso independiente y asigna un identificador al trabajo:
 
 ```text
 Job creado.
-PID: 15234
-job id: 1
-Jobs activos: 1/10
+ID: 1
 ```
 
 En este ejemplo:
 
 * `1` es el **ID del Job asignado por JUAN**.
-* `15234` es el **PID asignado por Linux**.
+* El PID asignado por Linux se puede consultar mediante `corriendo` o `status 1`.
 * `sleep 30` es el comando solicitado.
 
 El ID del Job y el PID son identificadores diferentes.
@@ -242,11 +253,11 @@ Ejemplo:
 ```text
 Jobs activos:
 
-ID: 1 | PID: 15234 | Comando: sleep 30 | Estado: 2
-ID: 2 | PID: 15235 | Comando: sleep 60 | Estado: 2
+ID: 1 | PID: 15234 | Comando: sleep 30 | Estado: lanzado
+ID: 2 | PID: 15235 | Comando: sleep 60 | Estado: lanzado
 ```
 
-El estado corresponde al valor definido en `job.h`.
+El estado se muestra mediante texto. Los estados definidos en `job.h` son los siguientes; la versión actual conserva LAUNCHED durante la ejecución y no establece RUNNING de forma efectiva.
 
 Actualmente se utilizan los siguientes estados:
 
@@ -275,13 +286,13 @@ Ejemplo:
 
 ```text
 JUAN funcionando...
-Jobs activos: 2/10
+Jobs activos: 2/5
 ```
 
 La implementación actual permite un máximo de:
 
 ```text
-10 jobs activos
+5 jobs activos y 5 trabajos en cola
 ```
 
 ---
@@ -291,89 +302,22 @@ La implementación actual permite un máximo de:
 Para cancelar un trabajo se utiliza su identificador:
 
 ```text
-cancelar <id>
-```
-
-Por ejemplo, si existe:
-
-```text
-ID: 1 | PID: 15234 | Comando: sleep 100
-```
-
-se puede solicitar su cancelación mediante:
-
-```text
 JUAN> cancelar 1
 ```
 
-JUAN obtiene el PID asociado al ID mediante su mapa interno y envía una señal `SIGTERM` al proceso.
-
-El estado del trabajo pasa de:
-
-```text
-RUNNING
-```
-
-a:
-
-```text
-CANCELING
-```
-
-Cuando JUAN detecta que el proceso terminó, el trabajo pasa a:
-
-```text
-CANCELED
-```
-
-Ejemplo:
-
-```text
-JUAN> cancelar 1
-Cancelando job 1 (PID 15234)...
-
-[JOB TERMINADO]
-ID: 1
-PID: 15234
-Comando: sleep 100
-Terminado por senal: 15
-```
+Si está en cola, JUAN lo retira y registra CANCELED. Si está activo, envía SIGTERM al grupo de procesos y pasa a CANCELING. Después de 5000 ms escala a SIGKILL si corresponde. El resultado final depende de cómo termine el proceso; una salida normal puede conservar SUCCEDED o FAILED.
 
 ---
 
 # Detección de trabajos terminados
 
-JUAN utiliza `waitpid()` con la opción:
+JUAN utiliza `EventLoop` basado en epoll y registra un pidfd por proceso. Cuando el descriptor indica la terminación, recupera el resultado mediante:
 
 ```cpp
-WNOHANG
+waitid(P_PIDFD, pidfd, &info, WEXITED | WNOHANG);
 ```
 
-Esto permite consultar si un proceso terminó sin bloquear la ejecución principal del programa.
-
-El sistema revisa continuamente los procesos activos y detecta cuando un trabajo termina.
-
-Cuando un proceso finaliza correctamente, JUAN obtiene su código de salida.
-
-Por ejemplo:
-
-```text
-[JOB TERMINADO]
-ID: 3
-PID: 15421
-Comando: echo hola
-Codigo: 0
-```
-
-Un código:
-
-```text
-0
-```
-
-indica que el proceso terminó correctamente.
-
-Un código diferente de `0` indica que el proceso terminó con un error.
+Esto evita bloquear la atención de otros comandos. Un código de salida 0 indica éxito; un código distinto de 0 indica fallo. Las terminaciones por señal se registran con el valor negativo de la señal. JUAN actualiza SQLite, libera los recursos del trabajo y atiende la cola.
 
 ---
 
@@ -400,10 +344,11 @@ correr echo Hola
 correr sleep 10
 ```
 
-La salida estándar y la salida de error de los trabajos se redirigen actualmente al archivo:
+La salida estándar y la salida de error se redirigen a archivos independientes por ID:
 
 ```text
-job_output.log
+logs/job_output/<id>.log
+logs/job_error/<id>.log
 ```
 
 Por ejemplo:
@@ -412,11 +357,23 @@ Por ejemplo:
 correr echo Hola
 ```
 
-generará la salida correspondiente en:
+generará la salida correspondiente en el archivo del ID asignado:
 
 ```text
-job_output.log
+logs/job_output/<id>.log
 ```
+
+---
+
+# Conexión mediante red privada
+
+JUAN escucha en TCP, puerto 5050, sobre todas las interfaces IPv4. El filtro fijo permite localhost y la red 192.168.1.0/24. Utilizar únicamente una red privada aislada y una cuenta sin privilegios.
+
+```bash
+nc 127.0.0.1 5050
+```
+
+El servidor envía `JUAN/1`. El cliente debe responder `HELLO JUAN/1` seguido de un salto de línea; el servidor responde `OK JUAN/1` y presenta el prompt remoto. Los comandos se envían por líneas. `log` es exclusivo de la consola local y `salir` en red solo desconecta al cliente.
 
 ---
 
@@ -441,7 +398,7 @@ y contiene información como:
 * ID del trabajo.
 * Comando.
 * Estado.
-* Tiempo de espera.
+* Marca de tiempo de entrada en cola.
 * Tiempo de lanzamiento.
 * Tiempo de finalización.
 * Resultado.
@@ -499,15 +456,15 @@ La implementación actual utiliza varios componentes de Linux y C++ para adminis
               │        Comando Linux
               │
               ▼
-         mapaIdPid
+         Cliente
               │
-              │ JobID → PID
-              │
-              ▼
-           waitpid()
+              │ JobID → PID / pidfd
               │
               ▼
-       Estado / resultado
+      EventLoop / pidfd
+              │
+              ▼
+       waitid() / SQLite
 ```
 
 ---
@@ -576,17 +533,13 @@ JUAN/
 
 La versión actual todavía se encuentra en desarrollo.
 
-Entre las principales limitaciones se encuentran:
-
-* La operación remota todavía no está implementada.
-* La cancelación utiliza actualmente señales POSIX.
-* La persistencia de los estados de los trabajos continúa en desarrollo.
-* El historial completo de trabajos todavía requiere integración adicional con SQLite.
-* Las marcas de tiempo de los trabajos todavía no están completamente implementadas.
-* El manejo de grupos de procesos todavía puede mejorarse para comandos que generan procesos hijos.
-* La interfaz de usuario actualmente es una consola básica.
-* Las pruebas automatizadas continúan en desarrollo.
-* La documentación técnica continúa en construcción.
+* El límite de concurrencia, la cola, el puerto y las redes autorizadas están definidos en código.
+* La operación remota no cuenta con autenticación ni cifrado; no debe exponerse a Internet.
+* La recuperación al reiniciar detecta trabajos inconclusos mediante advertencias, pero no reconcilia todos los estados.
+* La consulta de historial de trabajos terminados todavía requiere integración con SQLite.
+* El estado RUNNING no se establece de forma efectiva.
+* El cierre por EOF o fallo requiere mejoras para garantizar la limpieza de grupos de procesos.
+* Quedan pruebas de estrés, recuperación, instalación limpia y comunicación entre dos equipos por LAN.
 
 Estas limitaciones serán atendidas conforme avance el proyecto.
 
@@ -606,11 +559,15 @@ Las pruebas automatizadas se encuentran en:
 verif/scripts/
 ```
 
-Para realizar una compilación y verificación del proyecto puede utilizarse el script correspondiente cuando esté disponible:
+Para realizar una compilación y verificación del proyecto puede utilizarse el script correspondiente:
 
 ```bash
-./verif/scripts/verif_runs.sh
+bash verif/scripts/verif_runs.sh
 ```
+
+También se pueden ejecutar las pruebas unitarias con `ctest --test-dir build --output-on-failure`.
+
+En la verificación del 30 de noviembre de 2026 (commit `7c8ce1b`), la compilación directa con GCC 14.2 fue exitosa y las 10 pruebas unitarias pasaron. De los 29 casos de verificación, 6 pasaron, 3 fallaron y 20 quedaron pendientes o parciales. La construcción limpia con CMake y la aceptación siguen pendientes.
 
 Los resultados y evidencias de las pruebas se almacenan en:
 
@@ -636,10 +593,10 @@ git commit -m "Descripción del cambio"
 git push origin nombre-de-la-funcionalidad
 ```
 
-La rama actual de desarrollo de comandos es:
+La rama de integración revisada es:
 
 ```text
-commands
+integracion-final
 ```
 
 ---
@@ -656,7 +613,11 @@ Entre las funcionalidades POSIX utilizadas actualmente se encuentran:
 
 * `fork()`
 * `execl()`
-* `waitpid()`
+* `waitid()`
+* `pidfd_open()`
+* `epoll`
+* `setpgid()`
+* `socket()`
 * `kill()`
 * `SIGTERM`
 * `read()`
@@ -678,7 +639,7 @@ JUAN busca evolucionar desde una implementación local de ejecución y administr
 7. Registrar sus resultados.
 8. Mantener información persistente.
 9. Automatizar su verificación.
-10. Permitir posteriormente la operación mediante una red privada.
+10. Permitir la operación mediante una red privada.
 
 >  **El proyecto continúa en desarrollo. La documentación y las funcionalidades se actualizarán conforme avance la implementación.**
 

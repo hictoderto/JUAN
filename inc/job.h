@@ -43,15 +43,14 @@ constexpr std::string_view Jobs_tatus_str(JobStatus status) noexcept {
 using JobID = s64;
 
 struct Job {
-	JobID id;
-	str command;
-	JobStatus status;
-	opt<Timestamp> queued_at;
-	opt<Timestamp> launched_at;
-	opt<Timestamp> finished_at;
-	opt<u8> result;
+    JobID id;
+    str command;
+    JobStatus status;
+    opt<Timestamp> queued_at;
+    opt<Timestamp> launched_at;
+    opt<Timestamp> finished_at;
+    opt<int> result;
 };
-
 } // namespace juan
 
 #endif /* ifndef JUAN_JOB_H */
